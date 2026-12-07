@@ -1,0 +1,98 @@
+# =============================================================================
+# CI · Integración Continua (3.4.1 GitHub Actions: pipeline de test y build)
+# Se ejecuta en cada push a main y en cada Pull Request.
+# Si un paso falla, el pipeline se pone en rojo y el error no llega a main.
+# =============================================================================
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: # permite lanzarlo a mano desde la pestaña Actions
+
+# Si haces otro push mientras corre, cancela la ejecución anterior.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.47.7" # la misma versión que usamos en local
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1: calidad de código + tests automáticos
+  # ---------------------------------------------------------------------------
+  test:
+    name: Analizar y testear
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v5
+
+      - name: Instalar Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true # optimización: reutiliza el SDK entre ejecuciones
+
+      - name: SQLite para los tests (sqflite_common_ffi)
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+
+      - name: Instalar dependencias
+        run: flutter pub get
+
+      - name: Verificar formato
+        run: dart format --output=none --set-exit-if-changed lib test integration_test
+
+      - name: Análisis estático
+        run: flutter analyze
+
+      - name: Tests unitarios y de widgets
+        run: flutter test --coverage
+
+      - name: Guardar reporte de cobertura
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Job 2: build de Android (solo si los tests pasaron)
+  # ---------------------------------------------------------------------------
+  build-android:
+    name: Build APK (debug)
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Instalar Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle # optimización: caché de dependencias de Gradle
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - name: Compilar APK de prueba
+        run: flutter build apk --debug
+
+      - name: Publicar APK como artefacto descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: tecnicerca-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 7

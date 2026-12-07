@@ -1,0 +1,242 @@
+import 'package:flutter/material.dart';
+
+import '../../core/ui/ui.dart';
+import '../../models/servicio.dart';
+import '../../models/tecnico.dart';
+import '../../state/app_state.dart';
+import 'tecnico_detail_page.dart';
+import '../../widgets/tecnico_avatar.dart';
+import '../../widgets/favorite_button.dart';
+
+class ServicePage extends StatefulWidget {
+  const ServicePage({super.key, required this.state, required this.servicio});
+  final AppState state;
+  final Servicio servicio;
+  @override
+  State<ServicePage> createState() => _ServicePageState();
+}
+
+class _ServicePageState extends State<ServicePage> {
+  late Future<List<Tecnico>> _especialistas = _cargar();
+  @override
+  void initState() {
+    super.initState();
+    widget.state.tecnicos?.addListener(_reload);
+  }
+
+  void _reload() {
+    if (mounted) {
+      setState(() {
+        _especialistas = _cargar();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.state.tecnicos?.removeListener(_reload);
+    super.dispose();
+  }
+
+  Future<List<Tecnico>> _cargar() async =>
+      await widget.state.marketplace?.especialistas(widget.servicio.id) ?? [];
+  Future<void> _request(Tecnico tecnico) async {
+    final created = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => TecnicoDetailPage(
+          state: widget.state,
+          servicio: widget.servicio,
+          tecnico: tecnico,
+        ),
+      ),
+    );
+    if (created == true && mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.servicio.nombre)),
+    body: FutureBuilder<List<Tecnico>>(
+      future: _especialistas,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Center(
+            child: FilledButton(
+              onPressed: () => setState(() {
+                _especialistas = _cargar();
+              }),
+              child: const Text('Reintentar carga'),
+            ),
+          );
+        }
+        final tecnicos = snapshot.data ?? [];
+        final c = context.colors;
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+              children: [
+                Row(
+                  children: [
+                    IconSquircle(
+                      icon: widget.servicio.icono,
+                      color: widget.servicio.color,
+                      size: 52,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        'Elige a tu especialista',
+                        style: context.text.headlineMedium,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  widget.servicio.descripcion,
+                  style: context.text.bodyMedium!.copyWith(color: c.muted),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  tecnicos.isEmpty
+                      ? ''
+                      : '${tecnicos.length} ${tecnicos.length == 1 ? 'especialista disponible' : 'especialistas disponibles'}',
+                  style: context.text.labelMedium!.copyWith(color: c.muted),
+                ),
+                const SizedBox(height: 16),
+                if (tecnicos.isEmpty)
+                  const EmptyState(
+                    icon: Icons.person_search_outlined,
+                    title: 'Aún no hay especialistas',
+                    message: 'Todavía no hay técnicos registrados en esta categoría. Al crear una cuenta de técnico y elegir esta especialidad, aparecerá aquí.',
+                  ),
+                for (final (i, t) in tecnicos.indexed)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: FadeSlideIn(
+                      delay: Motion.stagger * i.clamp(0, 8),
+                      child: _TarjetaTecnico(
+                        tecnico: t,
+                        state: widget.state,
+                        onTap: () => _request(t),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class _TarjetaTecnico extends StatelessWidget {
+  const _TarjetaTecnico({
+    required this.tecnico,
+    required this.state,
+    required this.onTap,
+  });
+  final Tecnico tecnico;
+  final AppState state;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final t = tecnico;
+    final c = context.colors;
+    return SurfaceCard(
+      onTap: onTap,
+      padding: const EdgeInsets.fromLTRB(16, 16, 8, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              TecnicoAvatar(nombre: t.nombre, foto: t.foto, radius: 28),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(t.nombre, style: context.text.titleMedium),
+                    const SizedBox(height: 2),
+                    Text(
+                      t.especialidad,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.bodySmall,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (t.opiniones > 0)
+                          RatingStars(
+                            promedio: t.calificacion,
+                            total: t.opiniones,
+                          )
+                        else
+                          Text(
+                            'Sin valoraciones aún',
+                            style: context.text.labelSmall!.copyWith(
+                              color: c.muted,
+                            ),
+                          ),
+                        if (t.zona.isNotEmpty)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.location_on_outlined,
+                                size: 14,
+                                color: c.muted,
+                              ),
+                              const SizedBox(width: 2),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 160,
+                                ),
+                                child: Text(
+                                  t.zona,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.text.labelSmall!.copyWith(
+                                    color: c.muted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              FavoriteButton(state: state, tecnicoId: t.id),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                key: ValueKey('choose-${t.id}'),
+                onPressed: onTap,
+                child: const Text('Ver perfil'),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
