@@ -55,7 +55,7 @@ jobs:
         run: flutter test --coverage
 
       - name: Guardar reporte de cobertura
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage/lcov.info
@@ -91,7 +91,7 @@ jobs:
         run: flutter build apk --debug
 
       - name: Publicar APK como artefacto descargable
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tecnicerca-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
