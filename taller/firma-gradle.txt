@@ -1,0 +1,34 @@
+Taller CI/CD · Cambios en android/app/build.gradle.kts
+=====================================================
+
+(A) Al INICIO del archivo, antes de "plugins {", agrega:
+
+import java.io.FileInputStream
+import java.util.Properties
+
+
+(B) Justo DESPUÉS del bloque "plugins { ... }", agrega:
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+}
+
+
+(C) Dentro de "android { ... }", REEMPLAZA el bloque "buildTypes { ... }" completo por:
+
+    signingConfigs {
+        create("release") {
+            keyAlias = keystoreProperties["keyAlias"] as String?
+            keyPassword = keystoreProperties["keyPassword"] as String?
+            storeFile = keystoreProperties["storeFile"]?.let { file(it) }
+            storePassword = keystoreProperties["storePassword"] as String?
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
