@@ -7,7 +7,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Toma una foto para tu perfil o para mostrar tus trabajos.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Usamos tu ubicación al solicitarla para guardar el lugar de atención en tu perfil.</string>
+	<string>Usamos tu ubicación para marcar el lugar de atención, mostrarte especialistas cercanos en el mapa y, si eres técnico, compartir tu recorrido con el cliente mientras vas en camino.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

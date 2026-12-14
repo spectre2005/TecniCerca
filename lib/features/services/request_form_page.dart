@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 
 import 'package:flutter/services.dart';
 
+import 'package:latlong2/latlong.dart';
+
 import '../../core/format.dart';
+import '../../core/geo.dart';
 import '../../core/ui/ui.dart';
 import '../../models/servicio.dart';
 import '../../models/tecnico.dart';
 import '../../state/app_state.dart';
+import '../../widgets/mapa/punto_editor.dart';
 
 class RequestFormPage extends StatefulWidget {
   const RequestFormPage({
@@ -30,8 +34,18 @@ class _RequestFormPageState extends State<RequestFormPage> {
     text: widget.state.direccionPrincipal,
   );
   final _details = TextEditingController();
+  final _oferta = TextEditingController();
+  double? get _valorOferta =>
+      double.tryParse(_oferta.text.trim().replaceAll(',', '.'));
   late String? _problem = widget.problema;
   bool _saving = false;
+
+  /// Punto GPS que recibirá el técnico. Parte del guardado en el perfil.
+  late LatLng? _punto = Geo.punto(
+    widget.state.usuario?.latitud,
+    widget.state.usuario?.longitud,
+  );
+  bool _revisarPin = false;
 
   /// Día preferido (null = lo antes posible) y franja horaria.
   DateTime? _dia;
@@ -43,6 +57,7 @@ class _RequestFormPageState extends State<RequestFormPage> {
   void dispose() {
     _address.dispose();
     _details.dispose();
+    _oferta.dispose();
     super.dispose();
   }
 
@@ -63,6 +78,10 @@ class _RequestFormPageState extends State<RequestFormPage> {
         direccion: _address.text.trim(),
         fechaPreferida: _dia,
         franja: _dia == null ? 'Lo antes posible' : _franja,
+        latitud: _punto?.latitude,
+        longitud: _punto?.longitude,
+        usarGpsGuardado: false,
+        ofertaCliente: _oferta.text.trim().isEmpty ? null : _valorOferta,
       );
       if (!mounted) return;
       HapticFeedback.mediumImpact();
@@ -273,6 +292,44 @@ class _RequestFormPageState extends State<RequestFormPage> {
                           ),
                           const SizedBox(height: 24),
                           Text(
+                            '¿Cuánto ofreces pagar?',
+                            style: context.text.titleLarge,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            widget.tecnico.tarifa == null
+                                ? 'Opcional. Si el técnico pide otro monto, tú decides si lo aceptas antes de la visita.'
+                                : '${widget.tecnico.nombre} cobra visita desde ${Formato.monto(widget.tecnico.tarifa!)}. Si pide otro monto, tú decides si lo aceptas.',
+                            style: context.text.bodySmall,
+                          ),
+                          const SizedBox(height: 12),
+                          TextFormField(
+                            key: const ValueKey('request-offer'),
+                            controller: _oferta,
+                            enabled: !_saving,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'[0-9.,]'),
+                              ),
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: 'Tu oferta (opcional)',
+                              prefixText: 'S/ ',
+                              prefixIcon: Icon(Icons.payments_outlined),
+                            ),
+                            validator: (v) {
+                              if ((v ?? '').trim().isEmpty) return null;
+                              final n = _valorOferta;
+                              return n == null || n <= 0 || n > 1000000
+                                  ? 'Ingresa un monto válido'
+                                  : null;
+                            },
+                          ),
+                          const SizedBox(height: 24),
+                          Text(
                             '¿Dónde será la visita?',
                             style: context.text.titleLarge,
                           ),
@@ -287,15 +344,46 @@ class _RequestFormPageState extends State<RequestFormPage> {
                             ],
                             decoration: const InputDecoration(
                               labelText: 'Dirección de atención',
+                              hintText:
+                                  'Ej. Av. Larco 345, dpto 201, Miraflores',
+                              helperText: 'Con «Usar mi ubicación actual» se completa sola.',
                               prefixIcon: Icon(Icons.location_on_outlined),
                             ),
+                            onChanged: (_) {
+                              // Completar el dpto no borra el pin: solo se
+                              // pide revisarlo en el mini mapa.
+                              if (_punto != null && !_revisarPin) {
+                                setState(() => _revisarPin = true);
+                              }
+                            },
                             validator: (value) =>
                                 value == null || value.trim().isEmpty
-                                ? 'Ingresa la dirección de atención.'
+                                ? 'Ingresa la dirección o usa tu ubicación actual.'
                                 : null,
                           ),
+                          if (_revisarPin && _punto != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                'Editaste la dirección: revisa que el pin siga en la puerta correcta.',
+                                style: context.text.bodySmall,
+                              ),
+                            ),
+                          PuntoEditor(
+                            punto: _punto,
+                            enabled: !_saving,
+                            onChanged: (p) => setState(() {
+                              _punto = p;
+                              _revisarPin = false;
+                            }),
+                            onDireccion: (texto) => setState(() {
+                              _address.text = texto;
+                              _revisarPin = false;
+                            }),
+                          ),
+                          const SizedBox(height: 12),
                           Text(
-                            'Esta dirección se usará también en tus próximas solicitudes. Puedes cambiarla desde tu perfil.',
+                            'La dirección y el punto se guardan para tus próximas solicitudes. El técnico verá el punto exacto cuando acepte el trabajo.',
                             style: context.text.bodySmall,
                           ),
                         ],

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../core/geo.dart';
 import '../models/ficha_tecnico.dart';
 import '../models/horario_atencion.dart';
 import '../models/tecnico.dart';
@@ -57,10 +58,18 @@ class TecnicosRepository extends ChangeNotifier {
     }).toList();
   }
 
+  /// Técnicos disponibles con zona conocida, para el mapa de especialistas.
+  Future<List<FichaTecnico>> enMapa() async {
+    final rows = await (await local.database).rawQuery(
+      "SELECT u.id FROM usuarios u JOIN perfiles p ON p.usuario_id=u.id LEFT JOIN tecnico_detalles d ON d.usuario_id=u.id WHERE u.rol_id='tecnico' AND p.latitud IS NOT NULL AND p.longitud IS NOT NULL AND COALESCE(d.disponible,1)=1",
+    );
+    return Future.wait(rows.map((r) => ficha(r['id'] as int)));
+  }
+
   Future<FichaTecnico> ficha(int id) async {
     final db = await local.database;
     final rows = await db.rawQuery(
-      "SELECT u.id,u.correo,p.nombre,p.apellido,d.telefono,d.whatsapp,d.descripcion,d.zona,d.experiencia,d.horario,d.foto,d.profesion,d.horario_json,d.disponible,(SELECT AVG(estrellas) FROM valoraciones v WHERE v.tecnico_id=u.id) AS promedio,(SELECT COUNT(*) FROM valoraciones v WHERE v.tecnico_id=u.id) AS opiniones FROM usuarios u JOIN perfiles p ON p.usuario_id=u.id LEFT JOIN tecnico_detalles d ON d.usuario_id=u.id WHERE u.id=? AND u.rol_id='tecnico'",
+      "SELECT u.id,u.correo,p.nombre,p.apellido,p.latitud,p.longitud,d.tarifa,d.telefono,d.whatsapp,d.descripcion,d.zona,d.experiencia,d.horario,d.foto,d.profesion,d.horario_json,d.disponible,(SELECT AVG(estrellas) FROM valoraciones v WHERE v.tecnico_id=u.id) AS promedio,(SELECT COUNT(*) FROM valoraciones v WHERE v.tecnico_id=u.id) AS opiniones FROM usuarios u JOIN perfiles p ON p.usuario_id=u.id LEFT JOIN tecnico_detalles d ON d.usuario_id=u.id WHERE u.id=? AND u.rol_id='tecnico'",
       [id],
     );
     if (rows.isEmpty) throw StateError('El técnico no está disponible');
@@ -93,6 +102,13 @@ class TecnicosRepository extends ChangeNotifier {
         opiniones: (r['opiniones'] as num?)?.toInt() ?? 0,
         disponible: (r['disponible'] as int? ?? 1) == 1,
         zona: r['zona'] as String? ?? '',
+        tarifa: (r['tarifa'] as num?)?.toDouble(),
+        latitud: r['latitud'] is num
+            ? Geo.aproximar((r['latitud'] as num).toDouble())
+            : null,
+        longitud: r['longitud'] is num
+            ? Geo.aproximar((r['longitud'] as num).toDouble())
+            : null,
         icono: Icons.handyman,
         color: const Color(0xFF238F78),
         servicioIds: ids,
@@ -119,7 +135,11 @@ class TecnicosRepository extends ChangeNotifier {
     required String horario,
     Uint8List? foto,
     String? horarioJson,
+    double? tarifa,
   }) async {
+    if (tarifa != null && (tarifa <= 0 || tarifa > 100000)) {
+      throw ArgumentError('Revisa la tarifa de visita');
+    }
     if (horarioJson != null) {
       final h = HorarioAtencion.parse(horarioJson);
       final raw = horarioJson;
@@ -156,6 +176,7 @@ class TecnicosRepository extends ChangeNotifier {
         'experiencia': experiencia.trim(),
         'horario': horario.trim(),
         'foto': foto,
+        'tarifa': tarifa,
         'horario_json': ?horarioJson,
       };
       final changed = await txn.update(

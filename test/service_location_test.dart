@@ -65,7 +65,10 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ServiceLocationCard(request: solicitud(gps: false)),
+          body: ServiceLocationCard(
+            request: solicitud(gps: false),
+            esTecnico: true,
+          ),
         ),
       ),
     );

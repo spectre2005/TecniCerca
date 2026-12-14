@@ -10,6 +10,7 @@ import '../../state/app_state.dart';
 import '../../widgets/app_menu.dart';
 import '../../widgets/service_category_card.dart';
 import '../../widgets/tecnico_avatar.dart';
+import '../map/mapa_especialistas_page.dart';
 import '../services/service_page.dart';
 import '../services/tecnico_detail_page.dart';
 import 'service_categories_page.dart';
@@ -67,6 +68,15 @@ class _HomePageState extends State<HomePage> {
     if (created == true && mounted) widget.onRequests();
   }
 
+  Future<void> _abrirMapa() async {
+    final created = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => MapaEspecialistasPage(state: widget.state),
+      ),
+    );
+    if (created == true && mounted) widget.onRequests();
+  }
+
   Future<void> _verTodas() async {
     final created = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -91,6 +101,12 @@ class _HomePageState extends State<HomePage> {
         titleSpacing: 20,
         title: _marca(c),
         actions: [
+          IconButton(
+            key: const ValueKey('abrir-mapa'),
+            tooltip: 'Mapa en vivo',
+            onPressed: _abrirMapa,
+            icon: const Icon(Icons.map_outlined),
+          ),
           IconButton(
             tooltip: 'Notificaciones',
             onPressed: widget.onNotifications,

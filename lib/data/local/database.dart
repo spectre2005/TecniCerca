@@ -16,7 +16,7 @@ class LocalDatabase {
         databasePath ??
             path.join(await _factory.getDatabasesPath(), 'tecnicerca.db'),
         options: OpenDatabaseOptions(
-          version: 6,
+          version: 8,
           onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
           onUpgrade: (db, oldVersion, newVersion) async {
             if (oldVersion < 5) {
@@ -56,6 +56,16 @@ class LocalDatabase {
                 await db.execute(sql);
               }
             }
+            if (oldVersion < 7) {
+              for (final sql in trackingSchema) {
+                await db.execute(sql);
+              }
+            }
+            if (oldVersion < 8) {
+              for (final sql in priceSchema) {
+                await db.execute(sql);
+              }
+            }
           },
           onCreate: (db, version) async {
             for (final sql in schema) {
@@ -68,6 +78,12 @@ class LocalDatabase {
               await db.execute(sql);
             }
             for (final sql in launchSchema) {
+              await db.execute(sql);
+            }
+            for (final sql in trackingSchema) {
+              await db.execute(sql);
+            }
+            for (final sql in priceSchema) {
               await db.execute(sql);
             }
             for (final rol in ['cliente', 'tecnico']) {
@@ -88,6 +104,17 @@ class LocalDatabase {
       rethrow;
     }
   }
+
+  /// Versión 8: tarifa de visita publicada por el técnico.
+  static const priceSchema = [
+    'ALTER TABLE tecnico_detalles ADD COLUMN tarifa REAL CHECK(tarifa IS NULL OR (tarifa > 0 AND tarifa <= 100000))',
+  ];
+
+  /// Versión 7: última posición del técnico mientras va en camino.
+  /// Solo existe para trabajos aceptados y se borra al cerrarlos.
+  static const trackingSchema = [
+    'CREATE TABLE seguimiento (trabajo_id TEXT PRIMARY KEY REFERENCES trabajos(id) ON DELETE CASCADE, tecnico_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, latitud REAL NOT NULL CHECK(latitud BETWEEN -90 AND 90), longitud REAL NOT NULL CHECK(longitud BETWEEN -180 AND 180), precision REAL, fecha TEXT NOT NULL)',
+  ];
 
   /// Versión 6: valoraciones verificadas y disponibilidad del técnico.
   static const launchSchema = [

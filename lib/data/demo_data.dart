@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../models/horario_atencion.dart';
 import 'local/database.dart';
@@ -162,8 +163,51 @@ class DemoData {
     ),
   ];
 
+  /// Punto de referencia de cada distrito del perfil demo. Antes las
+  /// coordenadas se generaban en diagonal desde el Centro de Lima y no
+  /// coincidían con el distrito mostrado (p. ej. «La Molina» caía en Lince).
+  static const ubicaciones = <String, (double, double)>{
+    'computadoras': (-12.1211, -77.0297), // Miraflores
+    'electricidad': (-12.1125, -77.0200), // Surquillo
+    'gasfiteria': (-12.1076, -76.9990), // San Borja
+    'electrodomesticos': (-12.1460, -76.9930), // Santiago de Surco
+    'pintura': (-12.1490, -77.0210), // Barranco
+    'carpinteria': (-12.0740, -77.0630), // Pueblo Libre
+    'cerrajeria': (-12.0770, -77.0480), // Jesús María
+    'aire-acondicionado': (-12.0970, -77.0360), // San Isidro
+    'albanileria': (-12.0850, -76.9400), // La Molina
+    'limpieza': (-12.0840, -77.0350), // Lince
+    'jardineria': (-12.0770, -77.0850), // San Miguel
+    'celulares': (-12.0910, -77.0700), // Magdalena del Mar
+    'camaras-seguridad': (-11.9910, -77.0700), // Los Olivos
+    'mecanica': (-12.0030, -77.0600), // San Martín de Porres
+    'soldadura': (-12.1700, -77.0150), // Chorrillos
+    'otros': (-12.0990, -76.9870), // San Borja (otro sector)
+  };
+
+  /// Tarifa de visita de referencia por categoría (soles).
+  static const tarifas = <String, double>{
+    'computadoras': 40,
+    'electricidad': 50,
+    'gasfiteria': 45,
+    'electrodomesticos': 50,
+    'pintura': 60,
+    'carpinteria': 50,
+    'cerrajeria': 35,
+    'aire-acondicionado': 80,
+    'albanileria': 60,
+    'limpieza': 70,
+    'jardineria': 50,
+    'celulares': 30,
+    'camaras-seguridad': 60,
+    'mecanica': 80,
+    'soldadura': 60,
+    'otros': 90,
+  };
+
   Future<void> cargar() async {
     final db = await local.database;
+    await _corregirUbicaciones(db);
     final existentes = await db.query('usuarios', columns: ['correo']);
     final correos = existentes.map((r) => r['correo']).toSet();
     if (perfiles.every((p) => correos.contains('${p.$1}@$domain'))) return;
@@ -193,8 +237,8 @@ class DemoData {
           'nombre': p.$2,
           'apellido': '${p.$3} (Demo)',
           'direccion': 'Calle de prueba ${100 + i}, ${p.$5}, Lima',
-          'latitud': -12.04 - i * .002,
-          'longitud': -77.03 - i * .001,
+          'latitud': ubicaciones[p.$1]!.$1,
+          'longitud': ubicaciones[p.$1]!.$2,
         });
         await txn.insert('tecnico_categorias', {
           'usuario_id': id,
@@ -217,6 +261,7 @@ class DemoData {
               '${4 + i % 9} años de experiencia · Datos de demostración',
           'horario': agenda.resumen,
           'horario_json': agenda.toJson(),
+          'tarifa': tarifas[p.$1],
           'foto': retratos[i],
         });
         await txn.insert('fotos_trabajo', {
@@ -224,6 +269,24 @@ class DemoData {
           'imagen': trabajos[i],
           'descripcion': '${p.$7}. Imagen de demostración.',
         });
+      }
+    });
+  }
+
+  /// Repara instalaciones con las coordenadas antiguas. Solo toca perfiles
+  /// demo cuya dirección de prueba no fue editada por el usuario.
+  Future<void> _corregirUbicaciones(Database db) async {
+    await db.transaction((txn) async {
+      for (final p in perfiles) {
+        final (lat, lon) = ubicaciones[p.$1]!;
+        await txn.rawUpdate(
+          "UPDATE perfiles SET latitud=?, longitud=? WHERE usuario_id=(SELECT id FROM usuarios WHERE correo=?) AND direccion LIKE 'Calle de prueba %' AND (latitud IS NULL OR latitud<>? OR longitud<>?)",
+          [lat, lon, '${p.$1}@$domain', lat, lon],
+        );
+        await txn.rawUpdate(
+          'UPDATE tecnico_detalles SET tarifa=? WHERE tarifa IS NULL AND usuario_id=(SELECT id FROM usuarios WHERE correo=?)',
+          [tarifas[p.$1], '${p.$1}@$domain'],
+        );
       }
     });
   }

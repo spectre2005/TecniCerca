@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/format.dart';
+import '../../core/geo.dart';
 import '../../core/services/tecnico_contact.dart';
 import '../../core/ui/ui.dart';
 import '../../data/tecnicos_repository.dart';
@@ -11,6 +12,7 @@ import '../../models/solicitud.dart';
 import '../../models/usuario.dart';
 import '../../state/app_state.dart';
 import '../../widgets/app_menu.dart';
+import '../map/seguimiento_page.dart';
 import '../../widgets/service_location_card.dart';
 import '../../widgets/tecnico_avatar.dart';
 
@@ -278,11 +280,22 @@ class _RequestCard extends StatelessWidget {
               text: 'Visita preferida: ${request.visitaPreferida}',
             ),
           ],
-          if (request.latitud != null && request.longitud != null) ...[
+          if (request.latitud != null &&
+              request.longitud != null &&
+              (!esTecnico || request.activa)) ...[
             const SizedBox(height: 6),
             const InfoRow(
               icon: Icons.gps_fixed_rounded,
               text: 'Ubicación GPS adjunta. Ver en el detalle',
+            ),
+          ],
+          if (request.precioPendiente) ...[
+            const SizedBox(height: 6),
+            InfoRow(
+              icon: Icons.payments_outlined,
+              text: esTecnico
+                  ? 'Propusiste ${Formato.monto(request.presupuesto!)}: esperando al cliente'
+                  : 'El técnico propone ${Formato.monto(request.presupuesto!)}: toca para responder',
             ),
           ],
           if (request.estado == 'Finalizada' &&
@@ -390,7 +403,7 @@ class _RequestDetailState extends State<_RequestDetail> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => const _AceptarSheet(),
+      builder: (_) => _AceptarSheet(oferta: request.ofertaCliente),
     );
     if (datos == null || !mounted) return;
     await _cambiar(
@@ -498,7 +511,6 @@ class _RequestDetailState extends State<_RequestDetail> {
     return AnimatedBuilder(
       animation: widget.state,
       builder: (context, _) {
-        final c = context.colors;
         var request = widget.request;
         for (final current in widget.state.solicitudes) {
           if (current.id == request.id) {
@@ -581,52 +593,11 @@ class _RequestDetailState extends State<_RequestDetail> {
               else
                 _especialista(request),
               if (request.presupuesto != null ||
+                  request.ofertaCliente != null ||
                   request.notaTecnico.isNotEmpty) ...[
                 const SizedBox(height: 16),
-                _Etiqueta(
-                  _esTecnico ? 'Lo que enviaste' : 'Mensaje del técnico',
-                ),
-                SurfaceCard(
-                  color: c.accentSoft,
-                  borderColor: Colors.transparent,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (request.presupuesto != null)
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Monto estimado',
-                                style: context.text.bodyMedium!.copyWith(
-                                  color: c.accentInk,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              Formato.monto(request.presupuesto!),
-                              style: context.text.titleLarge!.copyWith(
-                                color: c.accentInk,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      if (request.presupuesto != null &&
-                          request.notaTecnico.isNotEmpty)
-                        const SizedBox(height: 8),
-                      if (request.notaTecnico.isNotEmpty)
-                        Text(
-                          request.notaTecnico,
-                          style: context.text.bodyMedium!.copyWith(
-                            color: c.accentInk,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                _Etiqueta('Precio y mensaje'),
+                _precio(request),
               ],
               const SizedBox(height: 16),
               _Etiqueta(_esTecnico ? 'Lo que necesita' : 'Lo que necesitas'),
@@ -639,7 +610,27 @@ class _RequestDetailState extends State<_RequestDetail> {
                 ),
               ],
               const SizedBox(height: 16),
-              ServiceLocationCard(request: request),
+              ServiceLocationCard(
+                request: request,
+                esTecnico: _esTecnico,
+                origen: _esTecnico
+                    ? Geo.punto(
+                        widget.state.usuario?.latitud,
+                        widget.state.usuario?.longitud,
+                      )
+                    : null,
+                onSeguimiento:
+                    widget.state.marketplace == null || request.precioPendiente
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SeguimientoPage(
+                            state: widget.state,
+                            request: request,
+                          ),
+                        ),
+                      ),
+              ),
               const SizedBox(height: 12),
               InfoRow(
                 icon: Icons.event_outlined,
@@ -797,6 +788,174 @@ class _RequestDetailState extends State<_RequestDetail> {
     );
   }
 
+  Widget _filaMonto(String titulo, double valor, Color color, {Key? key}) =>
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              titulo,
+              style: context.text.bodyMedium!.copyWith(color: color),
+            ),
+          ),
+          Text(
+            Formato.monto(valor),
+            key: key,
+            style: context.text.titleLarge!.copyWith(
+              color: color,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      );
+
+  Widget _precio(Solicitud request) {
+    final c = context.colors;
+    final tinta = c.accentInk;
+    final oferta = request.ofertaCliente;
+    final precio = request.presupuesto;
+    final cerrado = !request.activa;
+    String? estado;
+    if (precio != null && request.precioAcordado) {
+      estado = 'Precio acordado por ambos.';
+    } else if (request.precioPendiente) {
+      estado = _esTecnico
+          ? 'Esperando que el cliente acepte tu precio. No vayas aún.'
+          : 'El técnico propone otro precio. Acéptalo para que coordine la visita, o cancela sin costo.';
+    } else if (request.estado == 'Pendiente' && oferta != null) {
+      estado = _esTecnico
+          ? 'Si aceptas sin cambiar el monto, el precio queda acordado.'
+          : 'El técnico puede aceptar tu oferta o proponer otro monto.';
+    } else if (precio == null && !cerrado) {
+      estado = 'Sin precio definido: lo acuerdan en la visita.';
+    }
+    return SurfaceCard(
+      color: c.accentSoft,
+      borderColor: Colors.transparent,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (oferta != null)
+            _filaMonto(
+              _esTecnico ? 'Oferta del cliente' : 'Tu oferta',
+              oferta,
+              tinta,
+              key: const ValueKey('monto-oferta'),
+            ),
+          if (oferta != null && precio != null) const SizedBox(height: 6),
+          if (precio != null)
+            _filaMonto(
+              _esTecnico ? 'Tu precio' : 'Precio del técnico',
+              precio,
+              tinta,
+              key: const ValueKey('monto-precio'),
+            ),
+          if (estado != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  request.precioAcordado
+                      ? Icons.verified_rounded
+                      : Icons.info_outline_rounded,
+                  size: 18,
+                  color: request.precioPendiente ? c.warning : tinta,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    estado,
+                    key: const ValueKey('estado-precio'),
+                    style: context.text.bodySmall!.copyWith(color: tinta),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (request.precioPendiente && !_esTecnico) ...[
+            const SizedBox(height: 12),
+            FilledButton(
+              key: const ValueKey('aceptar-precio'),
+              onPressed: _saving ? null : () => _aceptarPrecio(request),
+              child: Text('Aceptar ${Formato.monto(precio!)}'),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              key: const ValueKey('rechazar-precio'),
+              style: TextButton.styleFrom(foregroundColor: c.danger),
+              onPressed: _saving ? null : () => _rechazarPrecio(request),
+              child: const Text('No acepto ese precio'),
+            ),
+          ],
+          if (request.notaTecnico.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              request.notaTecnico,
+              style: context.text.bodyMedium!.copyWith(color: tinta),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _aceptarPrecio(Solicitud request) async {
+    setState(() => _saving = true);
+    try {
+      await widget.state.aceptarPrecio(request.id);
+      if (mounted) {
+        avisar(
+          context,
+          'Precio aceptado. El técnico ya puede ir a tu dirección.',
+        );
+      }
+    } catch (_) {
+      if (mounted) avisar(context, 'No se pudo aceptar el precio.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _rechazarPrecio(Solicitud request) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('¿Rechazar el precio?'),
+        content: Text(
+          'Se cancelará la solicitud y avisaremos al técnico. '
+          'Luego puedes contratar a otro especialista.\n\n'
+          'Si prefieres negociar, escríbele por WhatsApp antes de rechazar.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Volver'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Rechazar y cancelar'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await widget.state.cancelarSolicitud(
+        request.id,
+        motivo:
+            'El cliente no aceptó el precio propuesto de ${Formato.monto(request.presupuesto!)}.',
+      );
+      if (mounted) {
+        avisar(context, 'Solicitud cancelada. El técnico fue avisado.');
+      }
+    } catch (_) {
+      if (mounted) avisar(context, 'No se pudo cancelar la solicitud.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Widget _acciones(Solicitud request) {
     final children = <Widget>[];
     if (_esTecnico && request.estado == 'Pendiente') {
@@ -878,13 +1037,22 @@ class _Etiqueta extends StatelessWidget {
 
 /// Hoja para aceptar: monto estimado y mensaje opcionales.
 class _AceptarSheet extends StatefulWidget {
-  const _AceptarSheet();
+  const _AceptarSheet({this.oferta});
+
+  /// Lo que ofreció el cliente; se usa como precio inicial.
+  final double? oferta;
   @override
   State<_AceptarSheet> createState() => _AceptarSheetState();
 }
 
 class _AceptarSheetState extends State<_AceptarSheet> {
-  final _monto = TextEditingController();
+  late final _monto = TextEditingController(
+    text: widget.oferta == null
+        ? ''
+        : widget.oferta == widget.oferta!.roundToDouble()
+        ? widget.oferta!.toStringAsFixed(0)
+        : widget.oferta!.toStringAsFixed(2),
+  );
   final _nota = TextEditingController();
   final _form = GlobalKey<FormState>();
   @override
@@ -896,6 +1064,11 @@ class _AceptarSheetState extends State<_AceptarSheet> {
 
   double? get _valor =>
       double.tryParse(_monto.text.trim().replaceAll(',', '.'));
+
+  bool get _contraoferta =>
+      _monto.text.trim().isNotEmpty &&
+      _valor != null &&
+      _valor != widget.oferta;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -914,7 +1087,10 @@ class _AceptarSheetState extends State<_AceptarSheet> {
           Text('Aceptar trabajo', style: context.text.headlineSmall),
           const SizedBox(height: 4),
           Text(
-            'Puedes enviar un monto estimado y un mensaje. Ambos son opcionales.',
+            widget.oferta == null
+                ? 'Puedes proponer un precio y un mensaje. Si propones un precio, el cliente debe aceptarlo antes de la visita.'
+                : 'El cliente ofrece ${Formato.monto(widget.oferta!)}. Déjalo igual para aceptar su oferta, o cámbialo para proponer otro precio (el cliente decidirá si lo acepta).',
+            key: const ValueKey('accept-offer-info'),
             style: context.text.bodySmall,
           ),
           const SizedBox(height: 18),
@@ -925,11 +1101,17 @@ class _AceptarSheetState extends State<_AceptarSheet> {
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
             ],
-            decoration: const InputDecoration(
-              labelText: 'Monto estimado (opcional)',
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: widget.oferta == null
+                  ? 'Tu precio (opcional)'
+                  : 'Tu precio',
               prefixText: 'S/ ',
-              helperText:
-                  'Referencial; el precio final lo acuerdan en la visita.',
+              helperText: _contraoferta
+                  ? 'Contraoferta: el cliente tendrá que aceptarla.'
+                  : widget.oferta != null
+                  ? 'Aceptas la oferta del cliente: precio acordado.'
+                  : 'Incluye mano de obra; aclara materiales en el mensaje.',
             ),
             validator: (v) {
               if ((v ?? '').trim().isEmpty) return null;
@@ -961,7 +1143,11 @@ class _AceptarSheetState extends State<_AceptarSheet> {
                 nota: _nota.text.trim(),
               ));
             },
-            child: const Text('Confirmar y avisar al cliente'),
+            child: Text(
+              _contraoferta
+                  ? 'Aceptar y proponer ${Formato.monto(_valor!)}'
+                  : 'Confirmar y avisar al cliente',
+            ),
           ),
         ],
       ),

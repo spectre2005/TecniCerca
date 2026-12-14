@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../../core/services/location_service.dart';
+import '../../core/geo.dart';
 import '../../data/usuarios_repository.dart';
 import '../../state/app_state.dart';
+import '../../widgets/mapa/punto_editor.dart';
 
 class EditProfilePage extends StatefulWidget {
   const EditProfilePage({
@@ -33,6 +34,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
   late double? _lat = widget.state.usuario!.latitud,
       _lon = widget.state.usuario!.longitud;
   bool _busy = false;
+  bool _cambioDireccion = false;
   String? _error;
   @override
   void dispose() {
@@ -42,26 +44,25 @@ class _EditProfilePageState extends State<EditProfilePage> {
     super.dispose();
   }
 
-  Future<void> _gps() async {
+  /// Rellena la dirección con la calle y el distrito del punto elegido.
+  void _completar(String texto) {
+    final anterior = _direccion.text;
     setState(() {
-      _busy = true;
-      _error = null;
+      _direccion.text = texto;
+      _cambioDireccion = false;
     });
-    try {
-      final p = await LocationService().capturar();
-      if (!mounted) return;
-      setState(() {
-        _lat = p.latitude;
-        _lon = p.longitude;
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-      }
+    if (anterior.trim().isNotEmpty && anterior.trim() != texto) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Dirección completada. Agrega el dpto o piso si falta.',
+          ),
+          action: SnackBarAction(
+            label: 'Deshacer',
+            onPressed: () => setState(() => _direccion.text = anterior),
+          ),
+        ),
+      );
     }
   }
 
@@ -126,10 +127,13 @@ class _EditProfilePageState extends State<EditProfilePage> {
                       : TextInputType.text,
                   decoration: InputDecoration(labelText: entry.$2),
                   onChanged: entry.$1 == _direccion
-                      ? (_) => setState(() {
-                          _lat = null;
-                          _lon = null;
-                        })
+                      // Agregar «dpto 201» no debe borrar el pin; solo se
+                      // pide revisarlo en el mini mapa.
+                      ? (_) {
+                          if (_lat != null && !_cambioDireccion) {
+                            setState(() => _cambioDireccion = true);
+                          }
+                        }
                       : null,
                   validator: entry.$1 == _correo
                       ? UsuariosRepository.validarCorreo
@@ -139,28 +143,30 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 ),
               ),
             if (widget.direccion) ...[
-              const Text(
-                'Captura el GPS cuando estés en la dirección de atención. Al solicitar un servicio, el especialista recibirá este punto para verlo en el mapa. Si cambias la dirección, vuelve a capturarlo.',
+              Text(
+                'Marca el punto exacto de la puerta: con tu ubicación actual si estás allí, o moviendo el mapa. Al solicitar un servicio, el especialista lo verá en el mapa cuando acepte el trabajo.',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-              if (_lat != null)
-                Text(
-                  'Ubicación: ${_lat!.toStringAsFixed(6)}, ${_lon!.toStringAsFixed(6)}',
-                ),
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _gps,
-                icon: const Icon(Icons.my_location),
-                label: const Text('Usar mi ubicación actual'),
+              const SizedBox(height: 12),
+              PuntoEditor(
+                punto: Geo.punto(_lat, _lon),
+                enabled: !_busy,
+                onChanged: (p) => setState(() {
+                  _lat = p?.latitude;
+                  _lon = p?.longitude;
+                  _cambioDireccion = false;
+                }),
+                onDireccion: _completar,
               ),
-              if (_lat != null)
-                TextButton(
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() {
-                          _lat = null;
-                          _lon = null;
-                        }),
-                  child: const Text('Quitar ubicación'),
+              if (_cambioDireccion)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Editaste la dirección: revisa que el pin del mapa siga en tu puerta.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
+              const SizedBox(height: 16),
             ],
             if (_error != null)
               Text(

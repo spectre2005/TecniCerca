@@ -253,7 +253,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(state.solicitudes, isEmpty);
       expect(find.text('Cuéntanos qué necesitas reparar.'), findsOneWidget);
-      expect(find.text('Ingresa la dirección de atención.'), findsOneWidget);
+      expect(
+        find.text('Ingresa la dirección o usa tu ubicación actual.'),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );

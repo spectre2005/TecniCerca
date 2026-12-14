@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../core/geo.dart';
 import '../models/notificacion.dart';
 import '../models/solicitud.dart';
 import '../models/tecnico.dart';
@@ -17,7 +18,7 @@ class MarketplaceRepository extends ChangeNotifier {
 
   Future<List<Tecnico>> especialistas(String servicioId) async {
     final rows = await (await local.database).rawQuery(
-      '''SELECT u.id,p.nombre,p.apellido,d.foto,d.zona,
+      '''SELECT u.id,p.nombre,p.apellido,p.latitud,p.longitud,d.foto,d.zona,d.tarifa,
       (SELECT AVG(estrellas) FROM valoraciones v WHERE v.tecnico_id=u.id) AS promedio,
       (SELECT COUNT(*) FROM valoraciones v WHERE v.tecnico_id=u.id) AS opiniones
       FROM usuarios u
@@ -37,6 +38,9 @@ class MarketplaceRepository extends ChangeNotifier {
                 .nombre,
             experiencia: '',
             zona: r['zona'] as String? ?? '',
+            tarifa: (r['tarifa'] as num?)?.toDouble(),
+            latitud: _aprox(r['latitud']),
+            longitud: _aprox(r['longitud']),
             horario: '',
             calificacion: (r['promedio'] as num?)?.toDouble() ?? 0,
             opiniones: (r['opiniones'] as num?)?.toInt() ?? 0,
@@ -47,6 +51,9 @@ class MarketplaceRepository extends ChangeNotifier {
         )
         .toList();
   }
+
+  static double? _aprox(Object? v) =>
+      v is num ? Geo.aproximar(v.toDouble()) : null;
 
   Future<List<Solicitud>> solicitudes(Usuario user) async {
     final rows = await (await local.database).rawQuery(
@@ -75,6 +82,8 @@ class MarketplaceRepository extends ChangeNotifier {
         fechaPreferida: DateTime.tryParse(j['fechaPreferida'] as String? ?? ''),
         franja: j['franja'] as String? ?? '',
         presupuesto: (j['presupuesto'] as num?)?.toDouble(),
+        ofertaCliente: (j['ofertaCliente'] as num?)?.toDouble(),
+        precioAcordado: j['precioAcordado'] == true,
         notaTecnico: j['notaTecnico'] as String? ?? '',
         valoracion: r['estrellas'] as int?,
         fechasEstado: {
@@ -127,6 +136,10 @@ class MarketplaceRepository extends ChangeNotifier {
     if (cliente.rol != Rol.cliente) {
       throw StateError('Solo los clientes pueden contratar');
     }
+    final oferta = solicitud.ofertaCliente;
+    if (oferta != null && (oferta <= 0 || oferta > 1000000)) {
+      throw ArgumentError('Revisa el monto que ofreces');
+    }
     final tecnicoId = int.tryParse(
       solicitud.tecnico.id.replaceFirst('usuario-', ''),
     );
@@ -163,7 +176,8 @@ class MarketplaceRepository extends ChangeNotifier {
         solicitud.id,
         'Nueva solicitud',
         '${cliente.nombre} solicita ${solicitud.servicio.nombre}'
-            '${solicitud.visitaPreferida.isEmpty ? '' : ' para ${solicitud.visitaPreferida}'}.',
+            '${solicitud.visitaPreferida.isEmpty ? '' : ' para ${solicitud.visitaPreferida}'}'
+            '${oferta == null ? '' : ' y ofrece ${_soles(oferta)}'}.',
       );
       await _aviso(
         txn,
@@ -218,19 +232,33 @@ class MarketplaceRepository extends ChangeNotifier {
       final datos = jsonDecode(row['datos'] as String) as Map<String, dynamic>;
       if (destino == 'Cancelada') datos['motivoCancelacion'] = razon;
       if (destino == 'Aceptada') {
-        if (presupuesto != null) datos['presupuesto'] = presupuesto;
+        final oferta = (datos['ofertaCliente'] as num?)?.toDouble();
+        // Sin monto propio, el técnico acepta lo que ofreció el cliente.
+        final precio = presupuesto ?? oferta;
+        if (precio != null) {
+          datos['presupuesto'] = precio;
+          // Si coincide con la oferta ya hay acuerdo; si no, el cliente
+          // debe confirmarlo o cancelar.
+          datos['precioAcordado'] = oferta != null && precio == oferta;
+        }
         if (nota.trim().isNotEmpty) datos['notaTecnico'] = nota.trim();
+        presupuesto = precio;
       }
       datos['fechasEstado'] = {
         ...((datos['fechasEstado'] as Map?) ?? const {}),
         destino: DateTime.now().toIso8601String(),
       };
-      await txn.update(
+      final cambiados = await txn.update(
         'trabajos',
         {'estado': destino, 'datos': jsonEncode(datos)},
         where: 'id=? AND estado=?',
         whereArgs: [id, actual],
       );
+      if (cambiados != 1) throw StateError('Esta acción ya no está disponible');
+      if (destino != 'Aceptada') {
+        // El seguimiento en vivo termina con el trabajo.
+        await txn.delete('seguimiento', where: 'trabajo_id=?', whereArgs: [id]);
+      }
       for (final uid in [row['cliente_id'] as int, row['tecnico_id'] as int]) {
         await _aviso(
           txn,
@@ -241,6 +269,7 @@ class MarketplaceRepository extends ChangeNotifier {
             destino,
             razon: razon,
             presupuesto: destino == 'Aceptada' ? presupuesto : null,
+            acordado: datos['precioAcordado'] == true,
             nota: destino == 'Aceptada' ? nota.trim() : '',
           ),
         );
@@ -253,6 +282,7 @@ class MarketplaceRepository extends ChangeNotifier {
     String destino, {
     String razon = '',
     double? presupuesto,
+    bool acordado = false,
     String nota = '',
   }) {
     final partes = ['El estado del trabajo cambió a $destino.'];
@@ -261,7 +291,9 @@ class MarketplaceRepository extends ChangeNotifier {
     }
     if (presupuesto != null) {
       partes.add(
-        'Monto estimado: S/ ${presupuesto == presupuesto.roundToDouble() ? presupuesto.toStringAsFixed(0) : presupuesto.toStringAsFixed(2)}.',
+        acordado
+            ? 'Precio acordado: ${_soles(presupuesto)}.'
+            : 'Precio propuesto: ${_soles(presupuesto)}. El cliente debe aceptarlo.',
       );
     }
     if (nota.isNotEmpty) partes.add('Mensaje: $nota');
@@ -319,6 +351,124 @@ class MarketplaceRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// El cliente confirma el precio propuesto por el técnico.
+  Future<void> aceptarPrecio(Usuario cliente, String trabajoId) async {
+    await (await local.database).transaction((txn) async {
+      final rows = await txn.query(
+        'trabajos',
+        where: "id=? AND cliente_id=? AND estado='Aceptada'",
+        whereArgs: [trabajoId, cliente.id],
+      );
+      if (cliente.rol != Rol.cliente || rows.isEmpty) {
+        throw StateError('Esta acción ya no está disponible');
+      }
+      final datos =
+          jsonDecode(rows.single['datos'] as String) as Map<String, dynamic>;
+      final precio = (datos['presupuesto'] as num?)?.toDouble();
+      if (precio == null || datos['precioAcordado'] == true) {
+        throw StateError('No hay un precio por confirmar');
+      }
+      datos['precioAcordado'] = true;
+      await txn.update(
+        'trabajos',
+        {'datos': jsonEncode(datos)},
+        where: 'id=?',
+        whereArgs: [trabajoId],
+      );
+      await _aviso(
+        txn,
+        rows.single['tecnico_id'] as int,
+        trabajoId,
+        'Precio aceptado',
+        '${cliente.nombre} aceptó ${_soles(precio)}. Ya puedes coordinar la visita.',
+      );
+    });
+    notifyListeners();
+  }
+
+  static String _soles(double v) =>
+      'S/ ${v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2)}';
+
+  /// El técnico comparte su posición con el cliente mientras va en camino.
+  /// Solo se permite en trabajos aceptados que le pertenecen.
+  Future<void> compartirPosicion(
+    Usuario tecnico,
+    String trabajoId, {
+    required double latitud,
+    required double longitud,
+    double? precision,
+  }) async {
+    if (!Geo.valida(latitud, longitud)) {
+      throw ArgumentError('Ubicación no válida');
+    }
+    await (await local.database).transaction((txn) async {
+      final rows = await txn.query(
+        'trabajos',
+        columns: ['cliente_id'],
+        where: "id=? AND tecnico_id=? AND estado='Aceptada'",
+        whereArgs: [trabajoId, tecnico.id],
+      );
+      if (tecnico.rol != Rol.tecnico || rows.isEmpty) {
+        throw StateError('Solo puedes compartir trabajos aceptados');
+      }
+      final previa = await txn.query(
+        'seguimiento',
+        columns: ['trabajo_id'],
+        where: 'trabajo_id=?',
+        whereArgs: [trabajoId],
+      );
+      await txn.insert('seguimiento', {
+        'trabajo_id': trabajoId,
+        'tecnico_id': tecnico.id,
+        'latitud': latitud,
+        'longitud': longitud,
+        'precision': precision,
+        'fecha': DateTime.now().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      if (previa.isEmpty) {
+        await _aviso(
+          txn,
+          rows.single['cliente_id'] as int,
+          trabajoId,
+          'Tu técnico va en camino',
+          '${tecnico.nombre} comparte su ubicación en vivo. '
+              'Ábrela desde el detalle de la solicitud.',
+        );
+      }
+    });
+    notifyListeners();
+  }
+
+  /// Deja de compartir la posición (no borra el trabajo).
+  Future<void> dejarDeCompartir(Usuario tecnico, String trabajoId) async {
+    await (await local.database).delete(
+      'seguimiento',
+      where: 'trabajo_id=? AND tecnico_id=?',
+      whereArgs: [trabajoId, tecnico.id],
+    );
+    notifyListeners();
+  }
+
+  /// Última posición compartida, visible solo para el cliente y el técnico
+  /// del trabajo. Devuelve null si no hay seguimiento activo.
+  Future<PosicionEnVivo?> posicionTecnico(
+    Usuario user,
+    String trabajoId,
+  ) async {
+    final rows = await (await local.database).rawQuery(
+      "SELECT s.* FROM seguimiento s JOIN trabajos t ON t.id=s.trabajo_id WHERE s.trabajo_id=? AND t.estado='Aceptada' AND (t.cliente_id=? OR t.tecnico_id=?)",
+      [trabajoId, user.id, user.id],
+    );
+    if (rows.isEmpty) return null;
+    final r = rows.single;
+    return PosicionEnVivo(
+      latitud: (r['latitud'] as num).toDouble(),
+      longitud: (r['longitud'] as num).toDouble(),
+      precision: (r['precision'] as num?)?.toDouble(),
+      fecha: DateTime.parse(r['fecha'] as String),
+    );
+  }
+
   Future<void> marcarLeidas(int userId, {String? id}) async {
     await (await local.database).update(
       'avisos',
@@ -330,4 +480,21 @@ class MarketplaceRepository extends ChangeNotifier {
     );
     notifyListeners();
   }
+}
+
+/// Posición del técnico compartida en un trabajo aceptado.
+class PosicionEnVivo {
+  const PosicionEnVivo({
+    required this.latitud,
+    required this.longitud,
+    required this.fecha,
+    this.precision,
+  });
+  final double latitud, longitud;
+  final double? precision;
+  final DateTime fecha;
+
+  /// Una posición de hace más de 2 minutos ya no se considera «en vivo».
+  bool get reciente =>
+      DateTime.now().difference(fecha) < const Duration(minutes: 2);
 }

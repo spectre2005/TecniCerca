@@ -18,7 +18,16 @@ class Tecnico {
     this.opiniones = 0,
     this.disponible = true,
     this.zona = '',
+    this.latitud,
+    this.longitud,
+    this.tarifa,
   });
+
+  /// Precio de visita o diagnóstico («desde S/ X»), si el técnico lo publica.
+  final double? tarifa;
+
+  /// Punto aproximado (~1 km) de la zona de atención, nunca el domicilio exacto.
+  final double? latitud, longitud;
 
   /// Zona de atención pública (no es la dirección privada).
   final String zona;

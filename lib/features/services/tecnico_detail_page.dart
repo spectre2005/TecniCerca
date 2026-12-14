@@ -362,6 +362,13 @@ class _TecnicoDetailPageState extends State<TecnicoDetailPage> {
                                 ? 'Zona de atención no indicada'
                                 : f.zona,
                           ),
+                          _Dato(
+                            icon: Icons.payments_outlined,
+                            title: 'Precio',
+                            value: t.tarifa == null
+                                ? 'A convenir: propón un monto al contratar.'
+                                : 'Visita o diagnóstico desde ${Formato.monto(t.tarifa!)}. El precio final se acuerda antes del trabajo.',
+                          ),
                           if (t.experiencia.isNotEmpty)
                             _Dato(
                               icon: Icons.workspace_premium_outlined,

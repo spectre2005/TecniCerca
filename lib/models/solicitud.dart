@@ -18,6 +18,8 @@ class Solicitud {
     this.fechaPreferida,
     this.franja = '',
     this.presupuesto,
+    this.ofertaCliente,
+    this.precioAcordado = false,
     this.notaTecnico = '',
     this.valoracion,
     this.fechasEstado = const {},
@@ -40,6 +42,17 @@ class Solicitud {
 
   /// Monto estimado y mensaje que el técnico envía al aceptar.
   final double? presupuesto;
+
+  /// Lo que el cliente ofreció pagar al pedir el servicio (opcional).
+  final double? ofertaCliente;
+
+  /// True cuando ambos aceptaron [presupuesto]: el técnico al proponerlo y
+  /// el cliente al confirmarlo (o porque coincide con su oferta).
+  final bool precioAcordado;
+
+  /// El técnico propuso un precio distinto y falta la respuesta del cliente.
+  bool get precioPendiente =>
+      estado == 'Aceptada' && presupuesto != null && !precioAcordado;
   final String notaTecnico;
 
   /// Estrellas que el cliente dio al trabajo finalizado, si ya lo valoró.
@@ -74,6 +87,8 @@ class Solicitud {
     fechaPreferida: fechaPreferida,
     franja: franja,
     presupuesto: presupuesto,
+    ofertaCliente: ofertaCliente,
+    precioAcordado: precioAcordado,
     notaTecnico: notaTecnico,
     valoracion: valoracion,
     fechasEstado: fechasEstado,
@@ -96,6 +111,8 @@ class Solicitud {
       'fechaPreferida': fechaPreferida!.toIso8601String(),
     if (franja.isNotEmpty) 'franja': franja,
     'presupuesto': ?presupuesto,
+    'ofertaCliente': ?ofertaCliente,
+    if (precioAcordado) 'precioAcordado': true,
     if (notaTecnico.isNotEmpty) 'notaTecnico': notaTecnico,
     if (fechasEstado.isNotEmpty)
       'fechasEstado': {

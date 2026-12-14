@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/geo.dart';
 import '../data/catalogo.dart';
 import '../data/marketplace_repository.dart';
 import '../data/tecnicos_repository.dart';
@@ -89,6 +90,46 @@ class AppState extends ChangeNotifier {
       nota: nota,
     );
     await refrescar();
+  }
+
+  /// El cliente acepta el precio que propuso el técnico.
+  Future<void> aceptarPrecio(String trabajoId) async {
+    final actual = usuario;
+    if (actual == null || marketplace == null) {
+      throw StateError('Inicia sesión para aceptar el precio');
+    }
+    await marketplace!.aceptarPrecio(actual, trabajoId);
+    await refrescar();
+  }
+
+  /// El técnico comparte su posición en un trabajo aceptado.
+  Future<void> compartirPosicion(
+    String trabajoId,
+    double latitud,
+    double longitud, {
+    double? precision,
+  }) async {
+    final actual = usuario;
+    if (actual == null || marketplace == null) return;
+    await marketplace!.compartirPosicion(
+      actual,
+      trabajoId,
+      latitud: latitud,
+      longitud: longitud,
+      precision: precision,
+    );
+  }
+
+  Future<void> dejarDeCompartir(String trabajoId) async {
+    final actual = usuario;
+    if (actual == null || marketplace == null) return;
+    await marketplace!.dejarDeCompartir(actual, trabajoId);
+  }
+
+  Future<PosicionEnVivo?> posicionTecnico(String trabajoId) async {
+    final actual = usuario;
+    if (actual == null || marketplace == null) return null;
+    return marketplace!.posicionTecnico(actual, trabajoId);
   }
 
   /// Valoración del cliente a un trabajo finalizado.
@@ -304,7 +345,14 @@ class AppState extends ChangeNotifier {
     _avisar();
   }
 
-  Future<void> guardarDireccion(String direccion) async {
+  /// Guarda la dirección principal. Si no se indican coordenadas, conserva
+  /// el GPS solo cuando la dirección no cambió (un punto viejo no debe quedar
+  /// asociado a una dirección nueva).
+  Future<void> guardarDireccion(
+    String direccion, {
+    double? latitud,
+    double? longitud,
+  }) async {
     final limpia = direccion.trim();
     if (limpia.isEmpty) {
       throw ArgumentError.value(
@@ -320,8 +368,16 @@ class AppState extends ChangeNotifier {
         apellido: usuario!.apellido,
         correo: usuario!.correo,
         direccion: limpia,
-        latitud: limpia == usuario!.direccion ? usuario!.latitud : null,
-        longitud: limpia == usuario!.direccion ? usuario!.longitud : null,
+        latitud: Geo.valida(latitud, longitud)
+            ? latitud
+            : limpia == usuario!.direccion
+            ? usuario!.latitud
+            : null,
+        longitud: Geo.valida(latitud, longitud)
+            ? longitud
+            : limpia == usuario!.direccion
+            ? usuario!.longitud
+            : null,
       );
     }
     _direccionPrincipal = limpia;
@@ -336,6 +392,10 @@ class AppState extends ChangeNotifier {
     required String direccion,
     DateTime? fechaPreferida,
     String franja = '',
+    double? latitud,
+    double? longitud,
+    bool usarGpsGuardado = true,
+    double? ofertaCliente,
   }) async {
     if (esInvitado) throw StateError('Inicia sesión para contratar');
     if (problema.trim().isEmpty || direccion.trim().isEmpty) {
@@ -348,8 +408,20 @@ class AppState extends ChangeNotifier {
     if (usuario?.rol == Rol.tecnico) {
       throw StateError('Solo los clientes pueden solicitar servicios');
     }
-    if (usuario != null && direccion.trim() != _direccionPrincipal) {
-      await guardarDireccion(direccion);
+    final dir = direccion.trim();
+    // Punto explícito del formulario; si no hay, el GPS guardado solo vale
+    // para la misma dirección del perfil.
+    var lat = Geo.valida(latitud, longitud) ? latitud : null;
+    var lon = lat == null ? null : longitud;
+    if (lat == null && usarGpsGuardado && dir == usuario?.direccion) {
+      lat = usuario?.latitud;
+      lon = usuario?.longitud;
+    }
+    if (usuario != null &&
+        (dir != _direccionPrincipal ||
+            (lat != null &&
+                (lat != usuario!.latitud || lon != usuario!.longitud)))) {
+      await guardarDireccion(dir, latitud: lat, longitud: lon);
     }
     final fecha = DateTime.now();
     final solicitud = Solicitud(
@@ -362,12 +434,11 @@ class AppState extends ChangeNotifier {
       clienteNombre: usuario == null
           ? ''
           : '${usuario!.nombre} ${usuario!.apellido}',
-      latitud: direccion.trim() == usuario?.direccion ? usuario?.latitud : null,
-      longitud: direccion.trim() == usuario?.direccion
-          ? usuario?.longitud
-          : null,
+      latitud: lat,
+      longitud: lon,
       fechaPreferida: fechaPreferida,
       franja: franja,
+      ofertaCliente: ofertaCliente,
     );
     if (marketplace != null && usuario != null) {
       await marketplace!.crear(usuario!, solicitud);

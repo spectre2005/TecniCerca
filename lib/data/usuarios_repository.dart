@@ -239,6 +239,11 @@ class UsuariosRepository {
         );
       }
       await txn.delete(
+        'seguimiento',
+        where: 'tecnico_id=? OR trabajo_id IN (SELECT id FROM trabajos WHERE cliente_id=?)',
+        whereArgs: [usuario.id, usuario.id],
+      );
+      await txn.delete(
         'fotos_trabajo',
         where: 'tecnico_id=?',
         whereArgs: [usuario.id],

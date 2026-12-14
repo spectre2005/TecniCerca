@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -27,6 +26,7 @@ class _PublicProfileEditorState extends State<PublicProfileEditor> {
       _zona = TextEditingController(),
       _experiencia = TextEditingController(),
       _horario = TextEditingController(),
+      _tarifa = TextEditingController(),
       _pie = TextEditingController();
   HorarioAtencion _agenda = const HorarioAtencion();
   bool _agendaEditada = false;
@@ -51,6 +51,7 @@ class _PublicProfileEditorState extends State<PublicProfileEditor> {
       _zona,
       _experiencia,
       _horario,
+      _tarifa,
       _pie,
     ]) {
       c.dispose();
@@ -70,6 +71,12 @@ class _PublicProfileEditorState extends State<PublicProfileEditor> {
       _zona.text = f.zona;
       _experiencia.text = f.tecnico.experiencia;
       _horario.text = f.tecnico.horario;
+      final t = f.tecnico.tarifa;
+      _tarifa.text = t == null
+          ? ''
+          : t == t.roundToDouble()
+          ? t.toStringAsFixed(0)
+          : t.toStringAsFixed(2);
       _agenda = HorarioAtencion.parse(f.horarioJson);
       _foto = f.foto;
       _trabajos = fotos;
@@ -155,6 +162,9 @@ class _PublicProfileEditorState extends State<PublicProfileEditor> {
     }
   }
 
+  double? get _valorTarifa =>
+      double.tryParse(_tarifa.text.trim().replaceAll(',', '.'));
+
   Future<void> _guardar() async {
     if (!_form.currentState!.validate() || _agenda.error != null) return;
     setState(() {
@@ -172,6 +182,7 @@ class _PublicProfileEditorState extends State<PublicProfileEditor> {
         horario: _agendaEditada ? _agenda.resumen : _horario.text,
         horarioJson: _agendaEditada ? _agenda.toJson() : null,
         foto: _foto,
+        tarifa: _valorTarifa,
       );
       if (mounted) Navigator.pop(context);
     } catch (_) {
@@ -291,6 +302,33 @@ class _PublicProfileEditorState extends State<PublicProfileEditor> {
                             : null,
                       ),
                     ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: TextFormField(
+                      key: const ValueKey('tarifa-visita'),
+                      controller: _tarifa,
+                      enabled: !_busy,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                      ],
+                      decoration: const InputDecoration(
+                        labelText: 'Tarifa de visita o diagnóstico (opcional)',
+                        prefixText: 'S/ ',
+                        helperText: 'Se muestra como «Visita desde S/ X». El precio final lo acuerdas con el cliente.',
+                        helperMaxLines: 2,
+                      ),
+                      validator: (v) {
+                        if ((v ?? '').trim().isEmpty) return null;
+                        final n = _valorTarifa;
+                        return n == null || n <= 0 || n > 100000
+                            ? 'Ingresa un monto válido'
+                            : null;
+                      },
+                    ),
+                  ),
                   HorarioEditor(
                     value: _agenda,
                     enabled: !_busy,

@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 
+import 'package:latlong2/latlong.dart';
+
+import '../../core/format.dart';
+import '../../core/geo.dart';
 import '../../core/ui/ui.dart';
 import '../../models/servicio.dart';
 import '../../models/tecnico.dart';
 import '../../state/app_state.dart';
+import '../map/mapa_especialistas_page.dart';
 import 'tecnico_detail_page.dart';
 import '../../widgets/tecnico_avatar.dart';
 import '../../widgets/favorite_button.dart';
@@ -53,9 +58,41 @@ class _ServicePageState extends State<ServicePage> {
     if (created == true && mounted) Navigator.of(context).pop(true);
   }
 
+  /// Dirección guardada del cliente: referencia para distancias.
+  LatLng? get _casa =>
+      Geo.punto(widget.state.usuario?.latitud, widget.state.usuario?.longitud);
+  bool _cercanos = false;
+
+  double? _metros(Tecnico t) {
+    final casa = _casa;
+    final punto = Geo.punto(t.latitud, t.longitud);
+    return casa == null || punto == null ? null : Geo.metros(casa, punto);
+  }
+
+  Future<void> _mapa() async {
+    final created = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => MapaEspecialistasPage(
+          state: widget.state,
+          servicio: widget.servicio,
+        ),
+      ),
+    );
+    if (created == true && mounted) Navigator.of(context).pop(true);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.servicio.nombre)),
+    appBar: AppBar(
+      title: Text(widget.servicio.nombre),
+      actions: [
+        IconButton(
+          tooltip: 'Ver en el mapa',
+          onPressed: _mapa,
+          icon: const Icon(Icons.map_outlined),
+        ),
+      ],
+    ),
     body: FutureBuilder<List<Tecnico>>(
       future: _especialistas,
       builder: (context, snapshot) {
@@ -72,7 +109,15 @@ class _ServicePageState extends State<ServicePage> {
             ),
           );
         }
-        final tecnicos = snapshot.data ?? [];
+        final tecnicos = [...?snapshot.data];
+        if (_cercanos) {
+          // Sin zona conocida, al final.
+          tecnicos.sort(
+            (a, b) => (_metros(a) ?? double.infinity).compareTo(
+              _metros(b) ?? double.infinity,
+            ),
+          );
+        }
         final c = context.colors;
         return Align(
           alignment: Alignment.topCenter,
@@ -109,6 +154,34 @@ class _ServicePageState extends State<ServicePage> {
                       : '${tecnicos.length} ${tecnicos.length == 1 ? 'especialista disponible' : 'especialistas disponibles'}',
                   style: context.text.labelMedium!.copyWith(color: c.muted),
                 ),
+                if (tecnicos.length > 1) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Mejor valorados'),
+                        selected: !_cercanos,
+                        onSelected: (_) => setState(() => _cercanos = false),
+                      ),
+                      ChoiceChip(
+                        key: const ValueKey('orden-cercanos'),
+                        label: const Text('Más cercanos'),
+                        selected: _cercanos,
+                        onSelected: (_) {
+                          if (_casa == null) {
+                            avisar(
+                              context,
+                              'Marca tu ubicación en Perfil › Mi dirección para ordenar por distancia.',
+                            );
+                            return;
+                          }
+                          setState(() => _cercanos = true);
+                        },
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 16),
                 if (tecnicos.isEmpty)
                   const EmptyState(
@@ -123,6 +196,7 @@ class _ServicePageState extends State<ServicePage> {
                       delay: Motion.stagger * i.clamp(0, 8),
                       child: _TarjetaTecnico(
                         tecnico: t,
+                        metros: _metros(t),
                         state: widget.state,
                         onTap: () => _request(t),
                       ),
@@ -142,8 +216,12 @@ class _TarjetaTecnico extends StatelessWidget {
     required this.tecnico,
     required this.state,
     required this.onTap,
+    this.metros,
   });
   final Tecnico tecnico;
+
+  /// Distancia aproximada desde la dirección del cliente.
+  final double? metros;
   final AppState state;
   final VoidCallback onTap;
   @override
@@ -188,6 +266,23 @@ class _TarjetaTecnico extends StatelessWidget {
                             'Sin valoraciones aún',
                             style: context.text.labelSmall!.copyWith(
                               color: c.muted,
+                            ),
+                          ),
+                        if (t.tarifa != null)
+                          Text(
+                            'Visita desde ${Formato.monto(t.tarifa!)}',
+                            key: ValueKey('tarifa-${t.id}'),
+                            style: context.text.labelSmall!.copyWith(
+                              color: c.ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        if (metros != null)
+                          Text(
+                            'a ${Geo.distancia(metros!)}',
+                            style: context.text.labelSmall!.copyWith(
+                              color: c.accent,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         if (t.zona.isNotEmpty)
